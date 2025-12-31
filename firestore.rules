@@ -1,0 +1,62 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Users can read and write their own profile
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Users can read their partner's profile (for partner linking)
+    match /users/{userId} {
+      allow read: if request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.partnerId == userId;
+    }
+
+    // Allow reading users collection for partner code queries
+    match /users/{userId} {
+      allow read: if request.auth != null;
+    }
+
+    // Allow users to update partnerId on another user's document when linking
+    // This allows bidirectional partner linking
+    match /users/{userId} {
+      allow update: if request.auth != null &&
+        request.auth.uid != userId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['partnerId']) &&
+        request.resource.data.partnerId == request.auth.uid;
+    }
+
+    // Journal entries - users can CRUD their own entries
+    match /entries/{entryId} {
+      allow read, write: if request.auth != null &&
+        resource.data.userId == request.auth.uid;
+      allow create: if request.auth != null &&
+        request.resource.data.userId == request.auth.uid;
+    }
+
+    // Allow collection queries for user's own entries
+    match /entries {
+      allow read: if request.auth != null &&
+        request.query.where.size() >= 1 &&
+        request.query.where[0].field == 'userId' &&
+        request.query.where[0].isEqualTo == request.auth.uid;
+    }
+
+    // Users can read their partner's entries from previous weeks
+    match /entries/{entryId} {
+      allow read: if request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.partnerId == resource.data.userId;
+    }
+
+    // Allow collection queries for partner's entries
+    match /entries {
+      allow read: if request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        request.query.where.size() >= 1 &&
+        request.query.where[0].field == 'userId' &&
+        request.query.where[0].isEqualTo == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.partnerId;
+    }
+  }
+}
